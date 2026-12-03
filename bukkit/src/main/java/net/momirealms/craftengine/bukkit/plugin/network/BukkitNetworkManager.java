@@ -936,6 +936,7 @@ public final class BukkitNetworkManager extends AbstractNetworkManager implement
         private boolean handleCompression(ChannelHandlerContext ctx, ByteBuf buffer) {
             if (this.handledCompression) return false;
             ChannelPipeline pipeline = ctx.pipeline();
+            if (pipeline.get("compress") == null) return false;
             int compressIndex = pipeline.names().indexOf("compress");
             if (compressIndex == -1) return false;
             this.handledCompression = true;
