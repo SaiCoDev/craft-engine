@@ -1,6 +1,9 @@
 package net.momirealms.craftengine.core.world.chunk.client.light;
 
+import net.momirealms.craftengine.core.world.chunk.PaletteStorage;
+
 import java.util.Arrays;
+import java.util.function.IntConsumer;
 
 public final class PackedLightStorage implements ClientSectionLightStorage {
     private static final int SIZE = 4096;
@@ -21,6 +24,12 @@ public final class PackedLightStorage implements ClientSectionLightStorage {
             }
             Arrays.fill(this.data, fillValue);
         }
+    }
+
+    public static PackedLightStorage fromPalette(PaletteStorage paletteIndices, int[] paletteLightTypes) {
+        PackedLightStorage storage = new PackedLightStorage();
+        paletteIndices.forEach(new PaletteFiller(storage.data, paletteLightTypes));
+        return storage;
     }
 
     // 0 -> Solid
@@ -69,5 +78,27 @@ public final class PackedLightStorage implements ClientSectionLightStorage {
 
     void setWater(int index) {
         this.set(index, 2);
+    }
+
+    private static final class PaletteFiller implements IntConsumer {
+        private final long[] data;
+        private final int[] paletteLightTypes;
+        private int index;
+        private long word;
+
+        private PaletteFiller(long[] data, int[] paletteLightTypes) {
+            this.data = data;
+            this.paletteLightTypes = paletteLightTypes;
+        }
+
+        @Override
+        public void accept(int paletteIndex) {
+            this.word |= (long) this.paletteLightTypes[paletteIndex] << ((this.index & 31) << 1);
+            if ((this.index & 31) == 31) {
+                this.data[this.index >>> 5] = this.word;
+                this.word = 0;
+            }
+            this.index++;
+        }
     }
 }

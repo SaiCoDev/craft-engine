@@ -63,31 +63,26 @@ public final class LevelChunkWithLightListener implements ByteBufferPacketListen
         int[] remapper = user.clientCustomBlockEnabled() ? this.modBlockStateMapper : this.blockStateMapper;
 
         // 读取区块数据
-        int heightmapsCount = 0;
-        Map<Integer, long[]> heightmapsMap = null;
-        Tag heightmaps = null;
+        int heightmapsStart = buf.readerIndex();
         if (VersionHelper.isOrAbove1_21_5) {
-            heightmapsMap = new HashMap<>();
-            heightmapsCount = buf.readVarInt();
+            int heightmapsCount = buf.readVarInt();
             for (int i = 0; i < heightmapsCount; i++) {
-                int key = buf.readVarInt();
-                long[] value = buf.readLongArray();
-                heightmapsMap.put(key, value);
+                buf.readVarInt();
+                buf.skipBytes(buf.readVarInt() * 8);
             }
         } else {
-            heightmaps = buf.readNbt(named);
+            buf.readNbt(named);
         }
+        int heightmapsLength = buf.readerIndex() - heightmapsStart;
 
         int chunkDataBufferSize = buf.readVarInt();
-        byte[] chunkDataBytes = new byte[chunkDataBufferSize];
-        buf.readBytes(chunkDataBytes);
+        FriendlyByteBuf chunkDataByteBuf = new FriendlyByteBuf(buf.readSlice(chunkDataBufferSize));
 
         // 客户端侧section数量很重要，不能读取此时玩家所在的真实世界，包具有滞后性
         net.momirealms.craftengine.core.world.World clientSideWorld = player.clientSideWorld();
         WorldHeight worldHeight = clientSideWorld.worldHeight();
         int count = worldHeight.getSectionsCount();
         MCSection[] sections = new MCSection[count];
-        FriendlyByteBuf chunkDataByteBuf = new FriendlyByteBuf(Unpooled.wrappedBuffer(chunkDataBytes));
 
         boolean hasChangedAnyBlock = false;
         boolean hasGlobalPalette = false;
@@ -184,12 +179,9 @@ public final class LevelChunkWithLightListener implements ByteBufferPacketListen
                         }
 
                         // 需要一个个遍历处理
-                        PackedLightStorage storage = new PackedLightStorage();
-                        lightSections[i] = new LightSection(storage);
-                        for (int j = 0; j < 4096; j++) {
-                            int state = container.get(j);
-                            storage.set(j, getLightBlockType(state));
-                        }
+                        int[] paletteLightTypes = new int[size];
+                        for (int h = 0; h < size; h++) paletteLightTypes[h] = getLightBlockType(palette.get(h));
+                        lightSections[i] = new LightSection(PackedLightStorage.fromPalette(container.data().storage(), paletteLightTypes));
                     }
                 }
             } else {
@@ -253,12 +245,15 @@ public final class LevelChunkWithLightListener implements ByteBufferPacketListen
             List<byte[]> skyUpdates = buf.readByteArrayList(2048);
             List<byte[]> blockUpdates = buf.readByteArrayList(2048);
 
+            byte[] heightmaps = new byte[heightmapsLength];
+            buf.getBytes(heightmapsStart, heightmaps);
+
             // 预分配容量
             FriendlyByteBuf newChunkDataBuf = new FriendlyByteBuf(Unpooled.buffer(chunkDataBufferSize + 16));
             for (int i = 0; i < count; i++) {
                 sections[i].writePacket(newChunkDataBuf);
             }
-            chunkDataBytes = newChunkDataBuf.array();
+            byte[] chunkDataBytes = newChunkDataBuf.array();
 
             // 开始修改
             event.setChanged(true);
@@ -266,15 +261,7 @@ public final class LevelChunkWithLightListener implements ByteBufferPacketListen
             buf.writeVarInt(event.packetID());
             buf.writeInt(chunkX);
             buf.writeInt(chunkZ);
-            if (VersionHelper.isOrAbove1_21_5) {
-                buf.writeVarInt(heightmapsCount);
-                for (Map.Entry<Integer, long[]> entry : heightmapsMap.entrySet()) {
-                    buf.writeVarInt(entry.getKey());
-                    buf.writeLongArray(entry.getValue());
-                }
-            } else {
-                buf.writeNbt(heightmaps, named);
-            }
+            buf.writeBytes(heightmaps);
             buf.writeVarInt(chunkDataBytes.length);
             buf.writeBytes(chunkDataBytes);
             buf.writeVarInt(blockEntitiesDataCount);
